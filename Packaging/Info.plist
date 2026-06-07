@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ko</string>
+	<key>CFBundleExecutable</key>
+	<string>iPodMenuBarApp</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.ipodmenubar.app</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>iPod</string>
+	<key>CFBundleDisplayName</key>
+	<string>iPod</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>iPod 화면에 Music 앱의 보관함 및 현재 재생 정보를 표시하고 재생 명령을 전달하기 위해 Music 앱 접근 권한이 필요합니다.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMusicUsageDescription</key>
+	<string>iPod 화면에 음악 정보를 표시하기 위해 음악 보관함 접근 권한이 필요합니다.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>iPod 화면에 실제 사진 및 비디오 개수를 표시하기 위해 사진 보관함 접근 권한이 필요합니다.</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>

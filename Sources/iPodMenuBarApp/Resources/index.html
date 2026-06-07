@@ -1,0 +1,1428 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>iPod Classic Simulator - Offline & Low Power Edition</title>
+  
+  <!-- Tailwind CSS (캐시를 통해 오프라인 구동 지원) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & ReactDOM (캐시를 통해 오프라인 구동 지원) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* 시스템 테마(라이트/다크 모드)에 따른 단색 배경 적용 */
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: transparent;
+      overscroll-behavior-y: none;
+      overflow: hidden; /* 스크롤 방지 및 화면 밖 요소 숨김 */
+      -webkit-user-select: none;
+      user-select: none;
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100%;
+    }
+
+    html, body, #root {
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      body {
+        background-color: transparent;
+      }
+    }
+
+    /* --- 초현실적 재질감 CSS --- */
+    .device-body {
+      background: radial-gradient(circle at 30% 10%, #FFFFFF 0%, #E2E4E6 30%, #AAB0B6 85%, #8C9298 100%);
+      box-shadow: 
+        inset 2px 2px 4px rgba(255, 255, 255, 0.9),
+        inset -3px -3px 6px rgba(0, 0, 0, 0.25),
+        inset 6px 6px 15px rgba(255, 255, 255, 0.6),
+        inset -6px -6px 20px rgba(0, 0, 0, 0.15),
+        0 0 0 1px rgba(160, 160, 160, 0.4);
+    }
+
+    .screen-glass {
+      background-color: #030303;
+      box-shadow: inset 0 3px 6px rgba(0,0,0,0.9), 
+                  inset 0 -1px 2px rgba(255,255,255,0.2),
+                  0 1px 1px rgba(255,255,255,0.7);
+      border: 1px solid #111;
+    }
+
+    .metallic-header {
+      background: linear-gradient(to bottom, #F4F5F7 0%, #D1D4D9 100%);
+      border-bottom: 1px solid #777;
+    }
+
+    .glossy-blue {
+      background: linear-gradient(to bottom, #74b8f9 0%, #4392e2 49%, #1E6DD3 50%, #2f83e5 100%);
+      color: white;
+      text-shadow: 0 -1px 1px rgba(0,0,0,0.4);
+    }
+
+    .click-wheel {
+      background: #FAFAFA;
+      box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.15),
+                  inset 0 -1px 2px rgba(255, 255, 255, 1),
+                  0 1px 2px rgba(255, 255, 255, 0.9),
+                  0 0 0 1px rgba(0, 0, 0, 0.05);
+    }
+
+    .center-button {
+      background: radial-gradient(circle at 30% 10%, #FFFFFF 0%, #E2E4E6 30%, #AAB0B6 100%);
+      box-shadow: 
+        inset 0 1px 2px rgba(255, 255, 255, 0.9),
+        inset 0 -1px 2px rgba(0, 0, 0, 0.25),
+        0 0 0 1.5px rgba(0, 0, 0, 0.12),
+        0 2px 4px rgba(0, 0, 0, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useRef, useEffect, useCallback, useMemo } = React;
+    const WHEEL_DETENT_DEGREES = 12;
+    const TRACKPAD_DETENT_PX = 28;
+    const TAP_MOVE_PX = 8;
+    const TAP_ANGLE_DEGREES = 6;
+    const TAP_MAX_MS = 320;
+    const HAPTIC_MIN_INTERVAL_MS = 80;
+    const MUSIC_COMMAND_THROTTLE_MS = 120;
+
+    // --- 오프라인 이미지 생성기 (인터넷 없이 자체 내장 그래픽 렌더링) ---
+    const getOfflineImage = (emoji, color1, color2) => {
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='200' height='210'>
+        <defs>
+          <linearGradient id='g' x1='0%' y1='0%' x2='100%' y2='100%'>
+            <stop offset='0%' stop-color='${color1}'/>
+            <stop offset='100%' stop-color='${color2}'/>
+          </linearGradient>
+        </defs>
+        <rect width='200' height='210' fill='url(#g)'/>
+        <text x='100' y='115' font-family='sans-serif' font-size='80' text-anchor='middle' dominant-baseline='middle'>${emoji}</text>
+      </svg>`;
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    };
+
+    const albumArtCache = new Map();
+    const getAlbumArt = (seedText = '') => {
+      const key = String(seedText || 'default');
+      if (albumArtCache.has(key)) return albumArtCache.get(key);
+      const emojis = ['💿', '🎸', '🎹', '🥁', '🎷', '📻', '🎧', '🎤'];
+      const gradients = [
+        ['#667eea', '#764ba2'], ['#ff9a9e', '#fecfef'], ['#84fab0', '#8fd3f4'],
+        ['#a18cd1', '#fbc2eb'], ['#fccb90', '#d57eeb'], ['#e0c3fc', '#8ec5fc']
+      ];
+      const idx = key.length % emojis.length;
+      const cIdx = key.length % gradients.length;
+      const image = getOfflineImage(emojis[idx], gradients[cIdx][0], gradients[cIdx][1]);
+      albumArtCache.set(key, image);
+      return image;
+    };
+
+    const wholeSeconds = (value, fallback = 0) => {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed)) return fallback;
+      return Math.max(0, Math.floor(parsed));
+    };
+
+    const coverImages = {
+      music: getOfflineImage('🎵', '#4facfe', '#00f2fe'),
+      podcasts: getOfflineImage('🎙️', '#43e97b', '#38f9d7'),
+      shuffle: getOfflineImage('🔀', '#fa709a', '#fee140'),
+      photos: getOfflineImage('🖼️', '#f6d365', '#fda085'),
+      videos: getOfflineImage('🎬', '#a18cd1', '#fbc2eb'),
+      extras: getOfflineImage('✨', '#c2e9fb', '#a1c4fd'),
+      settings: getOfflineImage('⚙️', '#cfd9df', '#e2ebf0'),
+    };
+
+    // --- 한국어 더미 데이터 세팅 ---
+    const dummyArtists = ['아이팟 밴드', '콜드플레이', '다프트 펑크', '오아시스'];
+    const dummyAlbums = ['명곡 모음 1집', '여름밤의 어쿠스틱', '베스트 컬렉션', '드라이브 뮤직'];
+
+    const dummySongs = Array.from({ length: 30 }, (_, i) => {
+      const artist = dummyArtists[i % dummyArtists.length];
+      const album = dummyAlbums[i % dummyAlbums.length];
+      return {
+        id: i,
+        label: `${artist} - 트랙 ${i + 1}`,
+        title: `트랙 ${i + 1}`,
+        type: 'song',
+        artist: artist,
+        album: album,
+        duration: 180 + Math.floor(Math.random() * 120),
+        image: getAlbumArt(`${artist}${album}${i}`) // 오프라인 앨범 아트 할당
+      };
+    });
+
+    const generateMenu = (id, title, items, split = false) => ({ id, title, items, split });
+
+    const getArtistsMenu = () => {
+      const items = dummyArtists.map(artist => ({
+        label: artist,
+        type: 'dynamic',
+        target: 'songs',
+        image: getAlbumArt(artist),
+        action: () => generateMenu(`artist_${artist}`, artist, dummySongs.filter(s => s.artist === artist))
+      }));
+      return generateMenu('artists', '아티스트', items);
+    };
+
+    const getAlbumsMenu = () => {
+      const items = dummyAlbums.map(album => ({
+        label: album,
+        type: 'dynamic',
+        target: 'songs',
+        image: getAlbumArt(album),
+        action: () => generateMenu(`album_${album}`, album, dummySongs.filter(s => s.album === album))
+      }));
+      return generateMenu('albums', '앨범', items);
+    };
+
+    const initialSubMenus = {
+      music: generateMenu('music', '음악', [
+        { label: '재생목록', target: 'empty', image: coverImages.music },
+        { label: '아티스트', type: 'dynamic', action: getArtistsMenu, image: coverImages.podcasts },
+        { label: '앨범', type: 'dynamic', action: getAlbumsMenu, image: coverImages.extras },
+        { label: '모든 노래', target: 'songs', image: coverImages.shuffle },
+      ], true), 
+      songs: generateMenu('songs', '모든 노래', dummySongs),
+      settings: generateMenu('settings', '설정', [
+        { label: '정보', target: 'about' },
+        { label: '화면 밝기', target: 'brightness' },
+        { label: '주메뉴', target: 'empty' },
+      ]),
+      about: generateMenu('about', '정보', []), 
+      brightness: generateMenu('brightness', '화면 밝기', []), 
+      nowplaying: generateMenu('nowplaying', '지금 재생 중', []), 
+      empty: generateMenu('empty', '준비 중', [{ label: '항목이 없습니다.', target: null }])
+    };
+
+    // 최상위 메인 메뉴
+    const menuData = generateMenu('root', 'iPod', [
+      { label: '음악', target: 'music', image: coverImages.music },
+      { label: '비디오', target: 'empty', image: coverImages.videos },
+      { label: '사진', target: 'empty', image: coverImages.photos },
+      { label: '팟캐스트', target: 'empty', image: coverImages.podcasts },
+      { label: '기타', target: 'empty', image: coverImages.extras },
+      { label: '설정', target: 'settings', image: coverImages.settings },
+      { label: '노래 임의재생', type: 'shuffle', image: coverImages.shuffle },
+      { label: '지금 재생 중', target: 'nowplaying', image: coverImages.music }
+    ], true); 
+
+    // --- 커스텀 우측 분할 화면 컴포넌트 ---
+    const RightPaneRenderer = React.memo(function RightPaneRenderer({ item, nativeInfo }) {
+      if (!item) return <div className="w-full h-full bg-transparent" />;
+      const storage = nativeInfo?.storage || {};
+      const music = nativeInfo?.music || {};
+      const photos = nativeInfo?.photos || {};
+      
+      const label = item.label;
+
+      if (label === '음악') {
+        return (
+          <div className="w-full h-full bg-gradient-to-b from-[#25364B] to-[#101722] flex flex-col items-center justify-center px-3 text-center shadow-[inset_3px_0_8px_rgba(0,0,0,0.4)]">
+            <div className="w-[64px] h-[64px] rounded-[14px] overflow-hidden shadow-lg border border-white/20 mb-3">
+              <img src={item.image || coverImages.music} className="w-full h-full object-cover" />
+            </div>
+            <span className="text-white font-extrabold text-[12px] drop-shadow-md">Music</span>
+            <span className="text-[#B9C7D8] font-bold text-[10px] mt-1">{music.trackCountText || 'Music 앱 권한 필요'}</span>
+            {music.currentTitle && <span className="text-[#7FB7FF] font-bold text-[9px] mt-2 leading-tight line-clamp-2">{music.currentTitle}</span>}
+          </div>
+        );
+      }
+
+      if (label === '설정') {
+        return (
+          <div className="w-full h-full bg-gradient-to-b from-[#182A40] to-[#0A1018] flex flex-col items-center justify-between py-3 relative shadow-[inset_3px_0_8px_rgba(0,0,0,0.4)]">
+            <span className="text-[#8BA1B8] font-bold text-[10px] tracking-widest mt-2">iPod</span>
+            <svg width="44" height="52" viewBox="0 0 384 512" fill="#D0D5DB" className="opacity-90">
+              <path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/>
+            </svg>
+            <div className="w-[85%] flex flex-col items-center gap-1 mb-1">
+              <div className="w-full h-[6px] bg-[#111] rounded-full border border-[#222] relative overflow-hidden shadow-[inset_0_1px_2px_rgba(0,0,0,0.8)]">
+                <div className="absolute left-0 top-0 h-full bg-gradient-to-b from-[#E0E0E0] to-[#909090]" style={{ width: `${storage.freePercent || 0}%` }}></div>
+              </div>
+              <span className="text-[#8BA1B8] font-bold text-[9px]">{storage.freeGBText || '계산 중'} 남음</span>
+            </div>
+          </div>
+        );
+      }
+
+      if (label === '사진') {
+        return (
+          <div className="w-full h-full bg-gradient-to-b from-[#5C6E7E] to-[#3C4D5D] flex flex-col items-center justify-center relative shadow-[inset_3px_0_8px_rgba(0,0,0,0.4)]">
+            <div className="relative w-20 h-20 mt-2">
+              <div className="absolute top-1 left-2 w-[48px] h-[54px] bg-[#F0F0F0] shadow-md transform -rotate-[15deg] flex flex-col p-1 border border-gray-300">
+                <div className="flex-1 bg-[#8EA2B3]"></div>
+                <div className="h-[8px]"></div>
+              </div>
+              <div className="absolute top-4 left-6 w-[48px] h-[54px] bg-[#FDFDFD] shadow-lg transform rotate-[8deg] flex flex-col p-1 border border-gray-200">
+                <div className="flex-1 bg-[#C0D0E0] flex items-center justify-center overflow-hidden">
+                   <span className="text-[28px] opacity-80">🌴</span>
+                </div>
+                <div className="h-[8px]"></div>
+              </div>
+            </div>
+            <span className="text-white font-bold text-[11px] drop-shadow-md mt-3">{photos.photoCountText || '사진 권한 필요'}</span>
+          </div>
+        );
+      }
+
+      // 자체 생성된 오프라인 이미지를 렌더링
+      return (
+        <div className="w-full h-full relative shadow-[inset_3px_0_6px_rgba(0,0,0,0.3)] bg-white flex items-center justify-center">
+           <img src={item.image || getAlbumArt(label)} className="w-full h-full object-cover" />
+        </div>
+      );
+    });
+
+    // --- 아이콘 컴포넌트 ---
+    const PlayPauseIcon = ({ className }) => (
+      <svg width="17" height="10" viewBox="0 0 24 16" fill="currentColor" className={className}>
+        <polygon points="0,1 11,8 0,15" />
+        <rect x="14" y="1" width="3.5" height="14" />
+        <rect x="20.5" y="1" width="3.5" height="14" />
+      </svg>
+    );
+    const PrevIcon = ({ className }) => (
+      <svg width="19" height="11" viewBox="0 0 24 16" fill="currentColor" className={className}>
+        <rect x="0" y="1" width="3" height="14" />
+        <polygon points="3,8 13,1 13,15" />
+        <polygon points="13,8 23,1 23,15" />
+      </svg>
+    );
+    const NextIcon = ({ className }) => (
+      <svg width="19" height="11" viewBox="0 0 24 16" fill="currentColor" className={className}>
+        <polygon points="11,8 1,1 1,15" />
+        <polygon points="21,8 11,1 11,15" />
+        <rect x="21" y="1" width="3" height="14" />
+      </svg>
+    );
+    
+    // 배터리 저전력 경고 로직이 적용된 리얼 배터리 아이콘
+    const BatteryIcon = ({ level, isCharging }) => {
+      // 20% 이하: 경고 빨간색 / 그 외: 스탠다드 회색 / 충전중: 초록색
+      let gradientClass = 'from-[#A0A0A0] to-[#555]';
+      if (isCharging) {
+        gradientClass = 'from-[#7CE052] to-[#48B021]';
+      } else if (level <= 20) {
+        gradientClass = 'from-[#FF4B4B] to-[#D31818]';
+      }
+
+      return (
+        <div className="w-[19px] h-[10px] border border-[#555] rounded-[2px] p-[1px] relative flex bg-white shadow-[0_1px_1px_rgba(255,255,255,0.8)] overflow-hidden shrink-0">
+          <div className={`h-full rounded-[1px] transition-all bg-gradient-to-b ${gradientClass}`} style={{ width: `${Math.max(level, 3)}%` }}></div>
+          <div className="absolute -right-[2px] top-[2px] w-[2px] h-[4px] bg-[#555] rounded-r-[1px]"></div>
+          {isCharging && (
+            <svg width="6" height="8" viewBox="0 0 24 24" fill="#fff" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 drop-shadow-md z-10">
+              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+            </svg>
+          )}
+        </div>
+      );
+    };
+    
+    const FilledChevron = ({ className }) => (
+      <svg width="6" height="9" viewBox="0 0 6 10" fill="currentColor" className={className}>
+        <polygon points="0,0 6,5 0,10" />
+      </svg>
+    );
+    
+    const EarphoneIcon = ({ className }) => (
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={className}>
+        <path d="M3 18v-6a9 9 0 0 1 18 0v6"></path>
+        <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path>
+      </svg>
+    );
+
+    const ScreenHeader = React.memo(function ScreenHeader({ isPlaying, isEarphonesConnected, battery, isCharging }) {
+      return (
+        <div className="metallic-header px-[6px] flex justify-between items-center z-20 shrink-0 h-[22px] w-full">
+          <div className="flex justify-start items-center gap-1">
+            <span className="font-extrabold text-[12px] tracking-tight">iPod</span>
+            {isPlaying && <PlayPauseIcon className="w-[10px] h-[8px] text-[#3B99D8]" />}
+            {isEarphonesConnected && <EarphoneIcon className="text-black opacity-60 ml-[2px]" />}
+          </div>
+          <div className="flex justify-end items-center">
+            <BatteryIcon level={battery} isCharging={isCharging} />
+          </div>
+        </div>
+      );
+    });
+
+    function App() {
+      const [menuStack, setMenuStack] = useState([menuData]);
+      const [selectedIndex, setSelectedIndex] = useState(0);
+      const [scrollOffset, setScrollOffset] = useState(0); 
+      const [isSelectionActive, setIsSelectionActive] = useState(true); 
+      
+      const [battery, setBattery] = useState(85);
+      const [brightness, setBrightness] = useState(100);
+      const [isScreenOff, setIsScreenOff] = useState(false);
+      
+      const [isCharging, setIsCharging] = useState(false);
+      const [isEarphonesConnected, setIsEarphonesConnected] = useState(false);
+
+      const [nativeInfo, setNativeInfo] = useState({
+        storage: { totalGBText: '160 GB', freeGBText: '계산 중', usedGBText: '계산 중', freePercent: 25 },
+        music: { running: false, trackCountText: 'Music 앱 실행/권한 필요', tracks: [] },
+        photos: { authorized: false, photoCountText: '사진 권한 필요' },
+        hardware: { hasBattery: false, batteryLevel: 85, isCharging: false, earphonesConnected: false, audioOutputName: '' }
+      });
+      const [nativeSongs, setNativeSongs] = useState([]);
+      const nativeTracksSignatureRef = useRef('');
+      const musicLibraryRequestedRef = useRef(false);
+
+      const requestNativeState = useCallback(() => {
+        try {
+          window.webkit?.messageHandlers?.ipodBridge?.postMessage({ type: 'requestNativeState' });
+        } catch (e) {}
+      }, []);
+
+      const requestHardwareState = useCallback(() => {
+        try {
+          window.webkit?.messageHandlers?.ipodBridge?.postMessage({ type: 'requestHardwareState' });
+        } catch (e) {}
+      }, []);
+
+      const requestMusicLibrary = useCallback((force = false) => {
+        if (!force && musicLibraryRequestedRef.current) return;
+        musicLibraryRequestedRef.current = true;
+        try {
+          window.webkit?.messageHandlers?.ipodBridge?.postMessage({ type: 'requestMusicLibrary' });
+        } catch (e) {}
+      }, []);
+
+      const triggerHaptic = useCallback((kind = 'tick') => {
+        try {
+          window.webkit?.messageHandlers?.ipodBridge?.postMessage({ type: 'haptic', kind });
+        } catch (e) {}
+      }, []);
+
+      const sendNativeCommand = useCallback((command, payload = {}) => {
+        try {
+          window.webkit?.messageHandlers?.ipodBridge?.postMessage({ type: 'musicCommand', command, ...payload });
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }, []);
+
+      const applyNativeTracks = useCallback((tracks) => {
+        if (!Array.isArray(tracks)) return;
+        if (tracks.length === 0) {
+          nativeTracksSignatureRef.current = '';
+          setNativeSongs([]);
+          return;
+        }
+        const signature = tracks.map((track, index) => `${track.id || track.persistentID || index}:${track.title || ''}:${track.artist || ''}`).join('|');
+        if (signature === nativeTracksSignatureRef.current) return;
+        nativeTracksSignatureRef.current = signature;
+        const mapped = tracks.map((track, index) => {
+          const title = track.title || `Music 트랙 ${index + 1}`;
+          const artist = track.artist || '알 수 없는 아티스트';
+          const album = track.album || 'Music 보관함';
+          return {
+            id: track.id || track.persistentID || track.databaseID || track.playbackID || `native-${index}-${title}`,
+            nativeID: track.id || track.persistentID || track.databaseID || track.playbackID || null,
+            label: `${artist} - ${title}`,
+            title,
+            type: 'song',
+            artist,
+            album,
+            duration: wholeSeconds(track.duration, 180),
+            image: track.artworkDataURL || track.artworkURL || getAlbumArt(`${artist}${album}${title}`),
+            native: true,
+            source: 'apple-music'
+          };
+        });
+        setNativeSongs(mapped);
+      }, []);
+
+      useEffect(() => {
+        window.__setIPodNativeState = (payload) => {
+          if (!payload) return;
+          setNativeInfo(prev => ({
+            ...prev,
+            ...payload,
+            storage: { ...prev.storage, ...(payload.storage || {}) },
+            music: { ...prev.music, ...(payload.music || {}) },
+            photos: { ...prev.photos, ...(payload.photos || {}) },
+            hardware: { ...prev.hardware, ...(payload.hardware || {}) }
+          }));
+          const tracks = payload?.music?.tracks;
+          if (payload?.music?.libraryLoaded === true) applyNativeTracks(tracks || []);
+        };
+        window.__setIPodMusicLibrary = (payload) => {
+          if (!payload) return;
+          setNativeInfo(prev => ({
+            ...prev,
+            music: { ...prev.music, ...payload }
+          }));
+          applyNativeTracks(payload.tracks || []);
+        };
+        requestNativeState();
+        requestHardwareState();
+        const nativeInterval = setInterval(requestNativeState, 60000);
+        const hardwareInterval = setInterval(requestHardwareState, 5000);
+        return () => {
+          clearInterval(nativeInterval);
+          clearInterval(hardwareInterval);
+          delete window.__setIPodNativeState;
+          delete window.__setIPodMusicLibrary;
+        };
+      }, [requestNativeState, requestHardwareState, applyNativeTracks]);
+
+      useEffect(() => {
+        const music = nativeInfo?.music;
+        if (!music?.currentTitle) return;
+        const bridgedSong = {
+          id: music.currentID || music.currentPersistentID || 'music-current-track',
+          nativeID: music.currentID || music.currentPersistentID || null,
+          label: `${music.currentArtist || 'Music 앱'} - ${music.currentTitle}`,
+          title: music.currentTitle,
+          type: 'song',
+          artist: music.currentArtist || 'Music 앱',
+          album: music.currentAlbum || 'Music 보관함',
+          duration: wholeSeconds(music.currentDuration, 180),
+          image: music.currentArtworkDataURL || music.artworkDataURL || getAlbumArt(`${music.currentArtist || 'Music'}${music.currentAlbum || ''}${music.currentTitle}`),
+          native: true,
+          source: 'native-current'
+        };
+        setCurrentSong(prev => {
+          if (prev?.source !== 'native-current' && prev?.native) return prev;
+          return prev?.nativeID === bridgedSong.nativeID && prev?.title === bridgedSong.title && prev?.image === bridgedSong.image ? prev : bridgedSong;
+        });
+        setCurrentPlaylist(prev => prev.some(song => song?.source === 'apple-music') ? prev : [bridgedSong]);
+        if (typeof music.currentPosition === 'number') setProgress(wholeSeconds(music.currentPosition, 0));
+        if (typeof music.volume === 'number') setVolume(Math.max(0, Math.min(100, Math.floor(music.volume))));
+        if (typeof music.playing === 'boolean') setIsPlaying(music.playing);
+      }, [nativeInfo]);
+
+      useEffect(() => {
+        const hardware = nativeInfo?.hardware || {};
+        if (typeof hardware.batteryLevel === 'number') {
+          setBattery(Math.max(0, Math.min(100, Math.floor(hardware.batteryLevel))));
+        }
+        if (typeof hardware.isCharging === 'boolean') {
+          setIsCharging(hardware.isCharging);
+        }
+        if (typeof hardware.earphonesConnected === 'boolean') {
+          setIsEarphonesConnected(hardware.earphonesConnected);
+        }
+      }, [nativeInfo]);
+
+
+      const [isPlaying, setIsPlaying] = useState(false);
+      const [currentSong, setCurrentSong] = useState(null);
+      const [currentPlaylist, setCurrentPlaylist] = useState([]);
+      const [progress, setProgress] = useState(0);
+      const [volume, setVolume] = useState(50);
+      const [nowPlayingMode, setNowPlayingMode] = useState('volume');
+
+      const [isInteracting, setIsInteracting] = useState(false);
+      const [activeButton, setActiveButton] = useState(null);
+      
+      const wheelRef = useRef(null);
+      const interactionState = useRef({
+        isActive: false,
+        prevAngle: null,
+        accumulatedDelta: 0,
+        totalDelta: 0,
+        startPoint: null,
+        startAction: null,
+        startedAt: 0,
+        didRotate: false
+      });
+      const wheelScrollAccumulator = useRef(0);
+      const pendingWheelDetentsRef = useRef(0);
+      const wheelFrameRef = useRef(null);
+      const pendingMusicControlRef = useRef(null);
+      const musicControlTimerRef = useRef(null);
+      const lastMusicControlSentAtRef = useRef(0);
+      const audioCtxRef = useRef(null);
+      const sleepTimerRef = useRef(null);
+      const lastSleepRefreshRef = useRef(0);
+      const lastTickAtRef = useRef(0);
+      const selectedIndexRef = useRef(selectedIndex);
+      const scrollOffsetRef = useRef(scrollOffset);
+      const selectionActiveRef = useRef(isSelectionActive);
+      const currentMenuRef = useRef(null);
+      const currentSongRef = useRef(null);
+      const nowPlayingModeRef = useRef(nowPlayingMode);
+      const wheelActionRef = useRef(null);
+      const previewItemRef = useRef(null);
+      const pointerInputActiveRef = useRef(false);
+
+      const currentMenu = menuStack[menuStack.length - 1];
+      
+      const ITEM_HEIGHT = 22; 
+      const VISIBLE_ITEMS = 8; 
+      
+      const isMenuScreen = !['nowplaying', 'about', 'brightness'].includes(currentMenu.id);
+      const showSplitView = isMenuScreen && currentMenu.split && isSelectionActive;
+
+      useEffect(() => { selectedIndexRef.current = selectedIndex; }, [selectedIndex]);
+      useEffect(() => { scrollOffsetRef.current = scrollOffset; }, [scrollOffset]);
+      useEffect(() => { selectionActiveRef.current = isSelectionActive; }, [isSelectionActive]);
+      useEffect(() => { currentMenuRef.current = currentMenu; }, [currentMenu]);
+      useEffect(() => { currentSongRef.current = currentSong; }, [currentSong]);
+      useEffect(() => { nowPlayingModeRef.current = nowPlayingMode; }, [nowPlayingMode]);
+
+      // 배터리 및 저전력 모드 연동
+      useEffect(() => {
+        let batteryObj = null;
+        if (window.webkit?.messageHandlers?.ipodBridge) return;
+        const updateBattery = () => {
+          if(batteryObj) {
+            setBattery(Math.floor(batteryObj.level * 100));
+            setIsCharging(batteryObj.charging);
+            
+            // 배터리가 10% 이하라면 밝기를 강제로 조금 낮춰 저전력 모드 흉내
+            if (batteryObj.level <= 0.1 && !batteryObj.charging) {
+               setBrightness(prev => Math.min(prev, 60));
+            }
+          }
+        };
+
+        if ('getBattery' in navigator) {
+          navigator.getBattery().then(b => {
+            batteryObj = b;
+            updateBattery();
+            b.addEventListener('levelchange', updateBattery);
+            b.addEventListener('chargingchange', updateBattery);
+          }).catch(err => console.log('Battery API not available:', err));
+        }
+        return () => {
+          if(batteryObj) {
+            batteryObj.removeEventListener('levelchange', updateBattery);
+            batteryObj.removeEventListener('chargingchange', updateBattery);
+          }
+        }
+      }, []);
+
+      // 이어폰 연결 상태 연동
+      useEffect(() => {
+        if (window.webkit?.messageHandlers?.ipodBridge) return;
+        const checkAudioDevices = async () => {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+          try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const hasHeadphones = devices.some(device => {
+              if (device.kind !== 'audiooutput') return false;
+              const label = device.label.toLowerCase();
+              return label.includes('headphone') || label.includes('airpods') || 
+                     label.includes('earpods') || label.includes('buds') || 
+                     label.includes('bose') || label.includes('sony') || 
+                     label.includes('bluetooth') || label.includes('usb audio');
+            });
+            setIsEarphonesConnected(hasHeadphones);
+          } catch (err) {
+            console.log('Audio devices error:', err);
+          }
+        };
+        checkAudioDevices();
+        if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', checkAudioDevices);
+        
+        return () => {
+          if (navigator.mediaDevices) navigator.mediaDevices.removeEventListener('devicechange', checkAudioDevices);
+        };
+      }, []);
+
+      // --- 하드웨어 연동 로직 종료 ---
+
+      useEffect(() => {
+        let intv;
+        if (isPlaying && currentSong) {
+          intv = setInterval(() => {
+            setProgress(p => {
+              if (p >= currentSong.duration) {
+                handleNextSong();
+                return 0;
+              }
+              return p + 1;
+            });
+          }, 1000);
+        }
+        return () => clearInterval(intv);
+      }, [isPlaying, currentSong]);
+
+      useEffect(() => {
+        if (selectedIndex < scrollOffset) {
+          setScrollOffset(selectedIndex);
+        } else if (selectedIndex >= scrollOffset + VISIBLE_ITEMS) {
+          setScrollOffset(selectedIndex - VISIBLE_ITEMS + 1);
+        }
+      }, [selectedIndex, scrollOffset]);
+
+      const resetSleepTimer = useCallback(() => {
+        if (isScreenOff) setIsScreenOff(false);
+        if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
+        sleepTimerRef.current = setTimeout(() => setIsScreenOff(true), 15000);
+      }, [isScreenOff]);
+
+      const noteInteraction = useCallback((force = false) => {
+        const now = Date.now();
+        if (!force && now - lastSleepRefreshRef.current < 500) return;
+        lastSleepRefreshRef.current = now;
+        resetSleepTimer();
+      }, [resetSleepTimer]);
+
+      useEffect(() => {
+        resetSleepTimer();
+        return () => clearTimeout(sleepTimerRef.current);
+      }, [resetSleepTimer]);
+
+      const playTick = useCallback(() => {
+        const now = performance.now();
+        if (now - lastTickAtRef.current < HAPTIC_MIN_INTERVAL_MS) return;
+        lastTickAtRef.current = now;
+        triggerHaptic('tick');
+        try {
+          if (!window.__ipodClickAudioEnabled) return;
+          if (!audioCtxRef.current) audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
+          const ctx = audioCtxRef.current;
+          if (ctx.state === 'suspended') ctx.resume();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(600, ctx.currentTime);
+          gain.gain.setValueAtTime(0.03, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.02);
+          osc.start(ctx.currentTime);
+          osc.stop(ctx.currentTime + 0.02);
+        } catch(e) { } 
+      }, [triggerHaptic]);
+
+      const getAngleFromPoint = (clientX, clientY, rect) => {
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        return Math.atan2(clientY - centerY, clientX - centerX) * (180 / Math.PI);
+      };
+
+      const getWheelActionFromPoint = (clientX, clientY, rect) => {
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const dx = clientX - centerX;
+        const dy = clientY - centerY;
+        const radius = Math.sqrt(dx * dx + dy * dy);
+        if (radius <= rect.width * 0.22) return 'center';
+        if (radius > rect.width * 0.52) return null;
+
+        const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+        if (angle >= -135 && angle < -45) return 'menu';
+        if (angle >= -45 && angle < 45) return 'next';
+        if (angle >= 45 && angle < 135) return 'playpause';
+        return 'prev';
+      };
+
+      const getEventPoint = (e) => {
+        const touch = e.touches?.[0] || e.changedTouches?.[0];
+        if (touch) return { clientX: touch.clientX, clientY: touch.clientY };
+        return { clientX: e.clientX, clientY: e.clientY };
+      };
+
+      const handleStart = (e) => {
+        noteInteraction(true);
+        if (isScreenOff) return;
+        if (wheelRef.current) {
+          const rect = wheelRef.current.getBoundingClientRect();
+          const point = getEventPoint(e);
+          const startAction = getWheelActionFromPoint(point.clientX, point.clientY, rect);
+          interactionState.current.prevAngle = getAngleFromPoint(point.clientX, point.clientY, rect);
+          interactionState.current.accumulatedDelta = 0;
+          interactionState.current.totalDelta = 0;
+          interactionState.current.startPoint = point;
+          interactionState.current.startAction = startAction;
+          interactionState.current.startedAt = performance.now();
+          interactionState.current.didRotate = false;
+          interactionState.current.isActive = true;
+          try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch (_) {}
+          setIsInteracting(true);
+          setActiveButton(startAction === 'center' ? 'center' : null);
+          if (e.cancelable) e.preventDefault();
+        }
+      };
+
+      const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
+      const flushMusicControl = useCallback(() => {
+        if (musicControlTimerRef.current) {
+          clearTimeout(musicControlTimerRef.current);
+          musicControlTimerRef.current = null;
+        }
+        const pending = pendingMusicControlRef.current;
+        if (!pending) return;
+        pendingMusicControlRef.current = null;
+        lastMusicControlSentAtRef.current = performance.now();
+        sendNativeCommand(pending.command, { value: pending.value });
+      }, [sendNativeCommand]);
+
+      const queueMusicControl = useCallback((command, value) => {
+        pendingMusicControlRef.current = { command, value };
+        const elapsed = performance.now() - lastMusicControlSentAtRef.current;
+        if (elapsed >= MUSIC_COMMAND_THROTTLE_MS) {
+          flushMusicControl();
+          return;
+        }
+        if (!musicControlTimerRef.current) {
+          musicControlTimerRef.current = setTimeout(() => {
+            musicControlTimerRef.current = null;
+            flushMusicControl();
+          }, MUSIC_COMMAND_THROTTLE_MS - elapsed);
+        }
+      }, [flushMusicControl]);
+
+      const applyWheelDetents = useCallback((detents) => {
+        if (!Number.isFinite(detents) || detents === 0) return;
+        playTick();
+        const activeMenu = currentMenuRef.current || currentMenu;
+
+        if (activeMenu.id === 'nowplaying') {
+          if (nowPlayingModeRef.current === 'volume') {
+            setVolume(prev => {
+              const nextVolume = clamp(prev - detents * 5, 0, 100);
+              queueMusicControl('setVolume', nextVolume);
+              return nextVolume;
+            });
+          } else {
+            const song = currentSongRef.current;
+            if (song) {
+              const duration = Number(song.duration || 0) || 180;
+              setProgress(prev => {
+                const nextProgress = clamp(prev - detents * 5, 0, duration);
+                queueMusicControl('setPosition', nextProgress);
+                return nextProgress;
+              });
+            }
+          }
+        } else if (activeMenu.id === 'brightness') {
+          setBrightness(prev => clamp(prev - detents * 10, 20, 100));
+        } else if (activeMenu.items && activeMenu.items.length > 0) {
+          if (!selectionActiveRef.current) {
+            selectionActiveRef.current = true;
+            setIsSelectionActive(true);
+          }
+          const maxIndex = activeMenu.items.length - 1;
+          setSelectedIndex(prevIndex => {
+            const nextIndex = clamp(prevIndex - detents, 0, maxIndex);
+            selectedIndexRef.current = nextIndex;
+            let nextOffset = scrollOffsetRef.current;
+            if (nextIndex < nextOffset) nextOffset = nextIndex;
+            if (nextIndex >= nextOffset + VISIBLE_ITEMS) nextOffset = nextIndex - VISIBLE_ITEMS + 1;
+            if (nextOffset !== scrollOffsetRef.current) {
+              scrollOffsetRef.current = nextOffset;
+              setScrollOffset(nextOffset);
+            }
+            return nextIndex;
+          });
+        }
+      }, [currentMenu, playTick, queueMusicControl]);
+
+      const queueWheelDetent = useCallback((direction) => {
+        pendingWheelDetentsRef.current += direction;
+        if (wheelFrameRef.current !== null) return;
+        const scheduleFrame = window.requestAnimationFrame || ((callback) => setTimeout(callback, 16));
+        wheelFrameRef.current = scheduleFrame(() => {
+          const detents = pendingWheelDetentsRef.current;
+          pendingWheelDetentsRef.current = 0;
+          wheelFrameRef.current = null;
+          applyWheelDetents(detents);
+        });
+      }, [applyWheelDetents]);
+
+      const flushQueuedWheelDetents = useCallback(() => {
+        if (wheelFrameRef.current !== null) {
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(wheelFrameRef.current);
+          else clearTimeout(wheelFrameRef.current);
+          wheelFrameRef.current = null;
+        }
+        const detents = pendingWheelDetentsRef.current;
+        pendingWheelDetentsRef.current = 0;
+        applyWheelDetents(detents);
+      }, [applyWheelDetents]);
+
+      const handleMove = useCallback((e) => {
+        if (!interactionState.current.isActive || !wheelRef.current || isScreenOff) return;
+        noteInteraction();
+
+        const rect = wheelRef.current.getBoundingClientRect();
+        const point = getEventPoint(e);
+        const currentAngle = getAngleFromPoint(point.clientX, point.clientY, rect);
+        const prevAngle = interactionState.current.prevAngle;
+
+        if (prevAngle !== null) {
+          let delta = currentAngle - prevAngle;
+          if (delta > 180) delta -= 360;
+          else if (delta < -180) delta += 360;
+
+          interactionState.current.accumulatedDelta += delta;
+          interactionState.current.totalDelta += delta;
+          const startPoint = interactionState.current.startPoint;
+          const moved = startPoint ? Math.hypot(point.clientX - startPoint.clientX, point.clientY - startPoint.clientY) : 0;
+
+          if (moved > TAP_MOVE_PX || Math.abs(interactionState.current.totalDelta) >= TAP_ANGLE_DEGREES) {
+            interactionState.current.didRotate = true;
+            setActiveButton(null);
+          }
+
+          while (Math.abs(interactionState.current.accumulatedDelta) >= WHEEL_DETENT_DEGREES) {
+            interactionState.current.didRotate = true;
+            queueWheelDetent(interactionState.current.accumulatedDelta > 0 ? -1 : 1);
+            interactionState.current.accumulatedDelta += interactionState.current.accumulatedDelta > 0 ? -WHEEL_DETENT_DEGREES : WHEEL_DETENT_DEGREES;
+          }
+        }
+        interactionState.current.prevAngle = currentAngle;
+        if (e.cancelable) e.preventDefault();
+      }, [isScreenOff, queueWheelDetent, noteInteraction]);
+
+      const handleEnd = useCallback((e = null) => {
+        const state = interactionState.current;
+        const point = e ? getEventPoint(e) : null;
+        const moved = point && state.startPoint ? Math.hypot(point.clientX - state.startPoint.clientX, point.clientY - state.startPoint.clientY) : 0;
+        const elapsed = state.startedAt ? performance.now() - state.startedAt : Number.POSITIVE_INFINITY;
+        const angleMoved = Math.abs(state.totalDelta || 0);
+        const tapAction = point && state.isActive && !state.didRotate && moved <= TAP_MOVE_PX && angleMoved < TAP_ANGLE_DEGREES && elapsed <= TAP_MAX_MS
+          ? state.startAction
+          : null;
+
+        flushQueuedWheelDetents();
+        flushMusicControl();
+
+        setIsInteracting(false);
+        interactionState.current.isActive = false;
+        interactionState.current.prevAngle = null;
+        interactionState.current.accumulatedDelta = 0;
+        interactionState.current.totalDelta = 0;
+        interactionState.current.startPoint = null;
+        interactionState.current.startAction = null;
+        interactionState.current.startedAt = 0;
+        interactionState.current.didRotate = false;
+        setActiveButton(null);
+        if (tapAction) wheelActionRef.current?.(tapAction);
+      }, [flushQueuedWheelDetents, flushMusicControl]);
+
+      const handlePointerStart = (e) => {
+        pointerInputActiveRef.current = true;
+        handleStart(e);
+      };
+
+      const handlePointerMove = (e) => {
+        handleMove(e);
+      };
+
+      const handlePointerEnd = (e) => {
+        handleEnd(e);
+        setTimeout(() => { pointerInputActiveRef.current = false; }, 0);
+      };
+
+      const handleMouseStart = (e) => {
+        if (pointerInputActiveRef.current) return;
+        handleStart(e);
+      };
+
+      const handleMouseMove = (e) => {
+        if (pointerInputActiveRef.current) return;
+        handleMove(e);
+      };
+
+      const handleMouseEnd = (e) => {
+        if (pointerInputActiveRef.current) return;
+        handleEnd(e);
+      };
+
+      useEffect(() => {
+        const wheel = wheelRef.current;
+        if (!wheel) return;
+        if ('PointerEvent' in window) return;
+
+        const handleTouchStart = (e) => {
+          if (!e.touches?.[0]) return;
+          handleStart(e);
+        };
+
+        const handleTouchMove = (e) => {
+          if (!e.touches?.[0]) return;
+          handleMove(e);
+        };
+
+        wheel.addEventListener('touchstart', handleTouchStart, { passive: false });
+        wheel.addEventListener('touchmove', handleTouchMove, { passive: false });
+        wheel.addEventListener('touchend', handleEnd, { passive: false });
+        wheel.addEventListener('touchcancel', handleEnd, { passive: false });
+
+        return () => {
+          wheel.removeEventListener('touchstart', handleTouchStart);
+          wheel.removeEventListener('touchmove', handleTouchMove);
+          wheel.removeEventListener('touchend', handleEnd);
+          wheel.removeEventListener('touchcancel', handleEnd);
+        };
+      }, [handleStart, handleMove, handleEnd]);
+
+      const handleNativeWheel = useCallback((e) => {
+        if (isScreenOff) return noteInteraction(true);
+        noteInteraction();
+        wheelScrollAccumulator.current += e.deltaY;
+        while (Math.abs(wheelScrollAccumulator.current) >= TRACKPAD_DETENT_PX) {
+          queueWheelDetent(wheelScrollAccumulator.current > 0 ? -1 : 1);
+          wheelScrollAccumulator.current += wheelScrollAccumulator.current > 0 ? -TRACKPAD_DETENT_PX : TRACKPAD_DETENT_PX;
+        }
+        if (e.cancelable) e.preventDefault();
+      }, [isScreenOff, queueWheelDetent, noteInteraction]);
+
+      useEffect(() => {
+        const handleGlobalMouseUp = () => handleEnd();
+        window.addEventListener('mouseup', handleGlobalMouseUp);
+        return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+      }, [handleEnd]);
+
+      useEffect(() => {
+        return () => {
+          if (wheelFrameRef.current !== null) {
+            if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(wheelFrameRef.current);
+            else clearTimeout(wheelFrameRef.current);
+          }
+          if (musicControlTimerRef.current) clearTimeout(musicControlTimerRef.current);
+        };
+      }, []);
+
+      const handleNextSong = () => {
+        if (currentPlaylist.length > 0 && currentSong) {
+          const idx = currentPlaylist.findIndex(s => s.id === currentSong.id);
+          const nextSong = currentPlaylist[(idx + 1) % currentPlaylist.length];
+          setCurrentSong(nextSong);
+          setProgress(0); setIsPlaying(true);
+          if (nextSong?.native) {
+            sendNativeCommand('playTrack', { id: nextSong.nativeID || nextSong.id, title: nextSong.title, artist: nextSong.artist });
+          } else {
+            sendNativeCommand('next');
+          }
+        }
+      };
+
+      const handlePrevSong = () => {
+        if (progress > 3) {
+          setProgress(0);
+          sendNativeCommand('setPosition', { value: 0 });
+        } else if (currentPlaylist.length > 0 && currentSong) {
+          const idx = currentPlaylist.findIndex(s => s.id === currentSong.id);
+          const prevSong = currentPlaylist[(idx - 1 + currentPlaylist.length) % currentPlaylist.length];
+          setCurrentSong(prevSong);
+          setProgress(0); setIsPlaying(true);
+          if (prevSong?.native) {
+            sendNativeCommand('playTrack', { id: prevSong.nativeID || prevSong.id, title: prevSong.title, artist: prevSong.artist });
+          } else {
+            sendNativeCommand('previous');
+          }
+        }
+      };
+
+      const musicLibraryMenu = useMemo(() => {
+        const music = nativeInfo?.music || {};
+        const hasNativeBridge = Boolean(window.webkit?.messageHandlers?.ipodBridge);
+        const shouldUseDummyLibrary = !hasNativeBridge && nativeSongs.length === 0;
+        const librarySongs = nativeSongs.length > 0 ? nativeSongs : (shouldUseDummyLibrary ? dummySongs : []);
+
+        if (librarySongs.length === 0) {
+          let statusLabel = 'Music 보관함 불러오는 중';
+          if (music.running === false) statusLabel = music.statusText || 'Music 앱을 실행해주세요';
+          else if (music.authorized === false) statusLabel = music.statusText || 'Music 자동화 권한 필요';
+          else if ((music.trackCount || 0) === 0 && music.libraryLoaded) statusLabel = 'Music 보관함에 곡이 없습니다';
+          return generateMenu('musicLibrary', 'Apple Music', [
+            { label: statusLabel, target: null, image: coverImages.music },
+            { label: '지금 재생 중', target: 'nowplaying', image: coverImages.music }
+          ], true);
+        }
+
+        const artists = [...new Set(librarySongs.map(song => song.artist).filter(Boolean))];
+        const albums = [...new Set(librarySongs.map(song => song.album).filter(Boolean))];
+
+        return generateMenu('musicLibrary', nativeSongs.length > 0 ? 'Apple Music' : '음악', [
+          { label: '모든 노래', type: 'dynamic', image: coverImages.music, action: () => generateMenu('musicAllSongs', '모든 노래', librarySongs) },
+          { label: '아티스트', type: 'dynamic', image: coverImages.podcasts, action: () => generateMenu('musicArtists', '아티스트', artists.map(artist => ({
+            label: artist,
+            type: 'dynamic',
+            image: getAlbumArt(artist),
+            action: () => generateMenu(`musicArtist-${artist}`, artist, librarySongs.filter(song => song.artist === artist))
+          }))) },
+          { label: '앨범', type: 'dynamic', image: coverImages.extras, action: () => generateMenu('musicAlbums', '앨범', albums.map(album => ({
+            label: album,
+            type: 'dynamic',
+            image: getAlbumArt(album),
+            action: () => generateMenu(`musicAlbum-${album}`, album, librarySongs.filter(song => song.album === album))
+          }))) },
+          { label: '지금 재생 중', target: 'nowplaying', image: coverImages.music }
+        ], true);
+      }, [
+        nativeSongs,
+        nativeInfo?.music?.running,
+        nativeInfo?.music?.authorized,
+        nativeInfo?.music?.trackCount,
+        nativeInfo?.music?.statusText,
+        nativeInfo?.music?.libraryLoaded
+      ]);
+
+      const buildMusicLibraryMenu = useCallback(() => musicLibraryMenu, [musicLibraryMenu]);
+
+      useEffect(() => {
+        setMenuStack(prev => {
+          if (prev[prev.length - 1]?.id !== 'musicLibrary') return prev;
+          return [...prev.slice(0, -1), musicLibraryMenu];
+        });
+      }, [musicLibraryMenu]);
+
+      const handleWheelAction = (action) => {
+        noteInteraction(true);
+        if (isScreenOff) return;
+        setActiveButton(action);
+        playTick();
+        setTimeout(() => setActiveButton(null), 150);
+
+        if (action === 'menu') {
+          selectionActiveRef.current = true;
+          setIsSelectionActive(true); 
+          if (menuStack.length > 1) {
+            setMenuStack((prev) => prev.slice(0, -1));
+            selectedIndexRef.current = 0;
+            scrollOffsetRef.current = 0;
+            setSelectedIndex(0);
+            setScrollOffset(0);
+          }
+        } else if (action === 'playpause') {
+          if (currentSong || nativeInfo?.music?.currentTitle) {
+            sendNativeCommand('playpause');
+            setIsPlaying(!isPlaying);
+          }
+        } else if (action === 'next') {
+          if (currentSong) handleNextSong();
+          else sendNativeCommand('next');
+        } else if (action === 'prev') {
+          if (currentSong) handlePrevSong();
+          else sendNativeCommand('previous');
+        } else if (action === 'center') {
+          if (currentMenu.id === 'nowplaying') {
+            setNowPlayingMode(prev => prev === 'volume' ? 'scrub' : 'volume');
+            return;
+          }
+          if (currentMenu.id === 'about' || currentMenu.id === 'brightness') return;
+          if (!selectionActiveRef.current) {
+            selectionActiveRef.current = true;
+            setIsSelectionActive(true);
+            return;
+          }
+
+          const selectedItem = currentMenu.items[selectedIndexRef.current];
+          if (selectedItem) {
+            if (selectedItem.type === 'song') {
+              setCurrentPlaylist(currentMenu.items.filter(i => i.type === 'song'));
+              setCurrentSong(selectedItem);
+              setIsPlaying(true); setProgress(0);
+              if (selectedItem.native) {
+                sendNativeCommand('playTrack', { id: selectedItem.nativeID || selectedItem.id, title: selectedItem.title, artist: selectedItem.artist });
+              }
+              setMenuStack(prev => [...prev, initialSubMenus['nowplaying']]);
+              selectionActiveRef.current = false;
+              setIsSelectionActive(false); 
+            } else if (selectedItem.type === 'shuffle') {
+              const shuffled = [...(nativeSongs.length > 0 ? nativeSongs : dummySongs)].sort(() => Math.random() - 0.5);
+              setCurrentPlaylist(shuffled);
+              setCurrentSong(shuffled[0]);
+              setIsPlaying(true); setProgress(0);
+              if (shuffled[0]?.native) {
+                sendNativeCommand('playTrack', { id: shuffled[0].nativeID || shuffled[0].id, title: shuffled[0].title, artist: shuffled[0].artist });
+              }
+              setMenuStack(prev => [...prev, initialSubMenus['nowplaying']]);
+              selectionActiveRef.current = false;
+              setIsSelectionActive(false);
+            } else if (selectedItem.type === 'dynamic') {
+              setMenuStack(prev => [...prev, selectedItem.action()]);
+              selectedIndexRef.current = 0;
+              scrollOffsetRef.current = 0;
+              setSelectedIndex(0); setScrollOffset(0);
+              selectionActiveRef.current = true;
+              setIsSelectionActive(true);
+            } else if (selectedItem.target) {
+              if (selectedItem.target === 'music') {
+                requestMusicLibrary();
+                setMenuStack((prev) => [...prev, buildMusicLibraryMenu()]);
+              } else {
+                const nextMenu = initialSubMenus[selectedItem.target] || initialSubMenus['empty'];
+                setMenuStack((prev) => [...prev, nextMenu]);
+              }
+              selectedIndexRef.current = 0;
+              scrollOffsetRef.current = 0;
+              setSelectedIndex(0); setScrollOffset(0);
+              selectionActiveRef.current = true;
+              setIsSelectionActive(true);
+            }
+          }
+        }
+      };
+
+      useEffect(() => {
+        wheelActionRef.current = handleWheelAction;
+      }, [handleWheelAction]);
+
+      const formatTime = (seconds) => {
+        const safeSeconds = wholeSeconds(seconds, 0);
+        const m = Math.floor(safeSeconds / 60);
+        const s = safeSeconds % 60;
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      };
+
+      const headerProps = useMemo(() => ({ isPlaying, isEarphonesConnected, battery, isCharging }), [isPlaying, isEarphonesConnected, battery, isCharging]);
+      if (!isInteracting) previewItemRef.current = currentMenu.items?.[selectedIndex] || null;
+      const previewItem = isInteracting ? previewItemRef.current : currentMenu.items?.[selectedIndex];
+
+      return (
+        <div className="w-full h-full flex justify-center items-center overflow-hidden" style={{ background: "transparent" }}>
+          <div style={{ transform: "scale(0.62)", transformOrigin: "center center" }}>
+
+          {/* 기기 전체 래퍼 (정확한 1:1.68 비율인 340x570 사용) */}
+          <div className="relative flex items-center justify-center w-[340px] h-[570px]">
+
+            {/* 충전 케이블 애니메이션 */}
+            <div className={`absolute top-[100%] left-1/2 -translate-x-1/2 flex flex-col items-center transition duration-150 ease-out z-0 ${isCharging ? 'translate-y-[-20px] opacity-100' : 'translate-y-[50px] opacity-0 pointer-events-none'}`}>
+              <div className="relative flex flex-col items-center w-full">
+                <div className="w-[78px] flex justify-between absolute top-[-2px] left-1/2 -translate-x-1/2">
+                  <div className="w-[3px] h-[3px] bg-[#888] rounded-t-[1px]"></div>
+                  <div className="w-[3px] h-[3px] bg-[#888] rounded-t-[1px]"></div>
+                </div>
+                <div className="w-[74px] h-[20px] bg-gradient-to-r from-[#9A9A9A] via-[#EEEEEE] to-[#9A9A9A] border-x border-t border-[#7A7A7A] rounded-t-[2px] shadow-[inset_0_1px_1px_rgba(255,255,255,0.9)] flex justify-center items-end pb-[4px] gap-[20px] relative z-10">
+                  <div className="w-[6px] h-[10px] bg-gradient-to-b from-[#666] to-[#A0A0A0] shadow-[inset_0_1px_2px_rgba(0,0,0,0.8)] border border-[#555] rounded-[1.5px] relative overflow-hidden">
+                    <div className="w-full h-[3px] bg-[#222] absolute top-0"></div>
+                  </div>
+                  <div className="w-[6px] h-[10px] bg-gradient-to-b from-[#666] to-[#A0A0A0] shadow-[inset_0_1px_2px_rgba(0,0,0,0.8)] border border-[#555] rounded-[1.5px] relative overflow-hidden">
+                    <div className="w-full h-[3px] bg-[#222] absolute top-0"></div>
+                  </div>
+                </div>
+              </div>
+              <div className="w-[124px] h-[46px] bg-gradient-to-b from-[#FFFFFF] to-[#F2F2F2] rounded-[4px] border border-[#C5C5C5] shadow-[0_3px_5px_rgba(0,0,0,0.1)] flex items-center justify-center relative z-20">
+                <div className="absolute top-0 w-full h-[1px] bg-white/90 rounded-t-[4px]"></div>
+                <div className="w-[30px] h-[11px] border-[1.5px] border-[#A8A8A8] rounded-[2.5px] flex items-center justify-center">
+                  <div className="w-[14px] h-[1.5px] bg-[#A8A8A8]"></div>
+                </div>
+              </div>
+              <div className="w-[20px] h-[36px] bg-gradient-to-r from-[#DFDFDF] via-[#FFFFFF] to-[#DFDFDF] border-x border-[#C8C8C8] shadow-[inset_0_2px_3px_rgba(0,0,0,0.05)] rounded-b-[3px] relative z-10 -mt-[1px]"></div>
+              <div className="w-[14px] h-[400px] bg-gradient-to-r from-[#D5D5D5] via-[#FFFFFF] to-[#D5D5D5] shadow-sm border-x border-[#CDCDCD] -mt-[1px]"></div>
+            </div>
+
+            {/* 이어폰 케이블 애니메이션 */}
+            <div className={`absolute bottom-[100%] right-[35px] flex flex-col items-center transition duration-150 ease-out z-0 ${isEarphonesConnected ? 'translate-y-[41px] opacity-100' : 'translate-y-[-50px] opacity-0 pointer-events-none'}`}>
+              <div className="w-[10px] h-[400px] bg-gradient-to-r from-[#D0D0D0] via-[#F8F8F8] to-[#D0D0D0] shadow-sm"></div>
+              <div className="w-[14px] h-[35px] bg-gradient-to-r from-[#E0E0E0] via-[#FDFDFD] to-[#E0E0E0] rounded-t-[4px] border border-[#CDCDCD] shadow-sm"></div>
+              <div className="w-[22px] h-[36px] bg-gradient-to-r from-[#EEEEEE] via-[#FFFFFF] to-[#E5E5E5] rounded-[3px] border border-[#B5B5B5] shadow-[0_2px_5px_rgba(0,0,0,0.15)] relative">
+                <div className="absolute bottom-[0px] w-full h-[1.5px] bg-black/15"></div>
+              </div>
+              <div className="w-[14px] h-[3px] bg-gradient-to-r from-[#999] via-[#E0E0E0] to-[#888] border border-[#777] rounded-b-[1.5px]"></div>
+              <div className="w-[10px] h-[32px] bg-gradient-to-r from-[#999] via-[#F5F5F5] to-[#888] flex flex-col items-center justify-evenly border-x border-[#888] relative">
+                <div className="w-full h-[2.5px] bg-[#222]"></div>
+                <div className="w-full h-[2.5px] bg-[#222]"></div>
+                <div className="w-full h-[2.5px] bg-[#222]"></div>
+              </div>
+              <div className="w-[6px] h-[6px] bg-gradient-to-r from-[#888] via-[#E0E0E0] to-[#777] rounded-b-[6px] shadow-inner"></div>
+            </div>
+
+            {/* 아노다이징 알루미늄 바디 */}
+            <div className="w-full h-full rounded-[32px] flex flex-col items-center pt-[28px] relative device-body z-10 isolate">
+              
+              {/* 스크린 유리 베젤 (리얼 비율 290x220) */}
+              <div className="w-[290px] h-[220px] rounded-[10px] screen-glass p-[4px] flex items-center justify-center relative overflow-hidden shrink-0">
+                
+                {/* 내부 LCD 화면 (282x212) */}
+                <div className="w-full h-full bg-white relative overflow-hidden transition-opacity duration-100 flex flex-col rounded-[2px]" style={{ opacity: isScreenOff ? 0 : 1, filter: `brightness(${brightness}%)` }}>
+                  
+                  {isMenuScreen ? (
+                    <div className="w-full h-full flex relative">
+                      
+                      <div className={`${isInteracting ? 'transition-none' : 'transition-all duration-100 ease-out'} ${showSplitView ? 'w-[50%] border-r border-[#888]' : 'w-full'} h-full flex flex-col z-10 bg-white relative`}>
+                        <ScreenHeader {...headerProps} />
+                        <div className="flex-1 bg-white relative overflow-hidden">
+                          <div className="w-full absolute left-0 top-0 will-change-transform" style={{ transform: `translateY(-${scrollOffset * ITEM_HEIGHT}px)` }}>
+                            {currentMenu.items?.map((item, index) => {
+                              const isSelected = isSelectionActive && selectedIndex === index;
+                              return (
+                                <div 
+                                  key={index} 
+                                  className={`pl-[10px] pr-[6px] flex justify-between items-center text-[14px] font-bold ${isSelected ? 'glossy-blue' : 'text-black'}`}
+                                  style={{ height: `${ITEM_HEIGHT}px` }}
+                                >
+                                  <span className="truncate pr-1 flex-1">{item.label}</span>
+                                  {(item.target || item.type === 'sub' || item.type === 'dynamic' || item.type === 'shuffle') && (
+                                    <span className="opacity-100 flex items-center">
+                                      <FilledChevron className={isSelected ? 'text-white' : 'text-black'} />
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={`absolute right-0 top-0 h-full bg-white flex items-center justify-center overflow-hidden ${isInteracting ? 'transition-none' : 'transition-all duration-100 ease-out'} ${showSplitView ? 'w-[50%] translate-x-0 opacity-100' : 'w-[50%] translate-x-[30%] opacity-0 pointer-events-none'}`}>
+                         <RightPaneRenderer item={previewItem} nativeInfo={nativeInfo} />
+                      </div>
+                    </div>
+
+                  ) : currentMenu.id === 'nowplaying' ? (
+                    <div className="w-full h-full bg-white flex flex-col">
+                      <ScreenHeader {...headerProps} />
+                      {currentSong ? (
+                        <>
+                          <div className="flex flex-1 p-2 items-center mt-1">
+                            <div className="w-[100px] h-[100px] bg-gradient-to-br from-blue-300 to-purple-400 shadow-md border border-gray-200 flex items-center justify-center shrink-0 ml-1 aspect-square overflow-hidden">
+                              <img src={currentSong.image} className="w-full h-full object-cover" alt="album art" />
+                            </div>
+                            <div className="flex-1 ml-4 flex flex-col justify-center gap-[2px] overflow-hidden">
+                              <div className="font-extrabold truncate text-[15px]">{currentSong.title}</div>
+                              <div className="text-gray-700 font-bold truncate text-[13px]">{currentSong.artist}</div>
+                              <div className="text-gray-500 font-bold truncate text-[12px]">{currentSong.album}</div>
+                              <div className="text-[11px] text-[#3B99D8] font-bold mt-1">
+                                {currentPlaylist.findIndex(s=>s.id===currentSong.id)+1} / {currentPlaylist.length}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="px-3 pb-4">
+                            <div className="flex justify-between text-[11px] text-gray-500 font-bold mb-1">
+                              {nowPlayingMode === 'scrub' ? (
+                                <><span>{formatTime(progress)}</span><span className="text-[#3B99D8]">탐색 중</span><span>-{formatTime(currentSong.duration - progress)}</span></>
+                              ) : (
+                                <><span></span><span className="text-gray-600">볼륨</span><span></span></>
+                              )}
+                            </div>
+                            <div className="w-full h-[8px] bg-gray-300 border border-gray-400 overflow-hidden relative shadow-inner">
+                              {nowPlayingMode === 'scrub' ? (
+                                <div className="h-full bg-gradient-to-b from-[#6cbaf8] to-[#3B99D8]" style={{ width: `${(progress / Math.max(wholeSeconds(currentSong.duration, 1), 1)) * 100}%` }}></div>
+                              ) : (
+                                <div className="h-full bg-gradient-to-b from-[#888] to-[#555]" style={{ width: `${volume}%` }}></div>
+                              )}
+                            </div>
+                          </div>
+                        </>
+                      ) : nativeInfo?.music?.currentTitle ? (
+                        <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
+                          <div className="text-[13px] font-extrabold text-black truncate max-w-full">{nativeInfo.music.currentTitle}</div>
+                          <div className="text-[12px] font-bold text-gray-600 truncate max-w-full mt-1">{nativeInfo.music.currentArtist || 'Music 앱'}</div>
+                          <div className="text-[11px] font-bold text-gray-400 truncate max-w-full mt-1">실제 Music 현재 재생 정보</div>
+                        </div>
+                      ) : (
+                        <div className="flex-1 flex items-center justify-center text-sm font-bold text-gray-500">음악을 선택해주세요</div>
+                      )}
+                    </div>
+
+                  ) : currentMenu.id === 'about' ? (
+                    <div className="w-full h-full bg-white flex flex-col text-[13px]">
+                      <ScreenHeader {...headerProps} />
+                      <div className="p-4 flex flex-col gap-2 font-bold">
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>이름</span><span className="text-[#3B99D8]">My iPod</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>용량</span><span className="text-gray-600">{nativeInfo?.storage?.totalGBText || '계산 중'}</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>사용 가능</span><span className="text-gray-600">{nativeInfo?.storage?.freeGBText || '계산 중'}</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>음악</span><span className="text-gray-600">{nativeInfo?.music?.trackCountText || '권한 필요'}</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>사진</span><span className="text-gray-600">{nativeInfo?.photos?.photoCountText || '권한 필요'}</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>배터리</span><span className="text-gray-600">{nativeInfo?.hardware?.batteryLevel ?? battery}%</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>오디오</span><span className="text-gray-600 truncate max-w-[135px]">{nativeInfo?.hardware?.audioOutputName || '알 수 없음'}</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>버전</span><span className="text-gray-600">2.0.5 Mac</span></div>
+                        <div className="flex justify-between border-b border-gray-200 pb-1"><span>모델</span><span className="text-gray-600">MC297</span></div>
+                      </div>
+                    </div>
+
+                  ) : currentMenu.id === 'brightness' ? (
+                    <div className="w-full h-full bg-white flex flex-col">
+                      <ScreenHeader {...headerProps} />
+                      <div className="flex-1 flex flex-col items-center justify-center px-6">
+                        <div className="w-full h-4 bg-gray-200 border border-gray-400 overflow-hidden flex shadow-inner">
+                          <div className="h-full bg-gradient-to-b from-[#6cbaf8] to-[#3B99D8]" style={{ width: `${brightness}%` }}></div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                
+                {/* 반사광 */}
+                <div className="absolute top-0 left-0 w-full h-[45%] bg-gradient-to-b from-white/15 to-transparent pointer-events-none z-30 rounded-t-[6px]"></div>
+              </div>
+
+              {/* 리얼 비율 클릭 휠 (지름 200px) */}
+              <div className="w-[200px] h-[200px] mt-[45px] relative">
+                <div 
+                  ref={wheelRef}
+                  className={`w-full h-full rounded-full relative click-wheel touch-none select-none ${isInteracting ? 'cursor-grabbing' : 'cursor-grab'}`}
+                  onPointerDown={handlePointerStart}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerEnd}
+                  onPointerLeave={handlePointerEnd}
+                  onMouseDown={handleMouseStart}
+                  onMouseMove={handleMouseMove}
+                  onMouseUp={handleMouseEnd}
+                  onMouseLeave={handleMouseEnd}
+                  onWheel={handleNativeWheel}
+                >
+                  <div 
+                    className={`absolute top-[14px] left-1/2 -translate-x-1/2 w-16 h-8 flex items-center justify-center font-bold text-[#888888] text-[13px] tracking-[0.15em] pointer-events-none wheel-btn ${activeButton === 'menu' ? 'text-[#3B99D8] scale-95' : ''} transition-all duration-75`}
+                  >
+                    MENU
+                  </div>
+                  
+                  <div 
+                    className={`absolute bottom-[16px] left-1/2 -translate-x-1/2 w-16 h-8 flex items-center justify-center text-[#888888] pointer-events-none wheel-btn gap-1 ${activeButton === 'playpause' ? 'text-[#3B99D8] scale-95' : ''} transition-all duration-75`}
+                  >
+                    <PlayPauseIcon className="opacity-90" />
+                  </div>
+
+                  <div 
+                    className={`absolute left-[16px] top-1/2 -translate-y-1/2 w-8 h-16 flex items-center justify-center text-[#888888] pointer-events-none wheel-btn ${activeButton === 'prev' ? 'text-[#3B99D8] scale-95' : ''} transition-all duration-75`}
+                  >
+                    <PrevIcon className="opacity-90" />
+                  </div>
+
+                  <div 
+                    className={`absolute right-[16px] top-1/2 -translate-y-1/2 w-8 h-16 flex items-center justify-center text-[#888888] pointer-events-none wheel-btn ${activeButton === 'next' ? 'text-[#3B99D8] scale-95' : ''} transition-all duration-75`}
+                  >
+                    <NextIcon className="opacity-90" />
+                  </div>
+
+                  {/* 센터 버튼 (지름 64px, 기기 몸체와 동일한 조명/질감) */}
+                  <div 
+                    id="center-btn"
+                    className="absolute top-1/2 left-1/2 w-[64px] h-[64px] rounded-full center-button flex items-center justify-center pointer-events-none transition-all duration-75"
+                    style={{
+                      transform: `translate(-50%, -50%) scale(${activeButton === 'center' ? 0.96 : 1})`,
+                      filter: activeButton === 'center' ? 'brightness(0.9)' : 'none'
+                    }}
+                  >
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
