@@ -19,6 +19,8 @@
 
 ## Overview
 
+<img width="254" height="437" alt="Image" src="https://github.com/user-attachments/assets/06d7124b-d57d-4de6-a1cc-2fcba96c0b0f" />
+
 iPod Menu Bar adds a small `iPod` item to the macOS menu bar. Click it to open a compact iPod-inspired interface with a classic screen, click wheel, Apple Music integration, Mac storage information, battery status, audio output detection, and lightweight native feedback.
 
 The app is built as an editable Swift Package and packaged into a macOS `.app` bundle with a small shell script.
